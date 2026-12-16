@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 268" role="img" aria-labelledby="title desc">
+<title id="title">Which GPU needs relief?</title>
+<desc id="desc">Both GPUs have one expert above and one below target. Only their totals show that GPU 0 needs relief.</desc>
+<rect width="960" height="268" rx="16" fill="#101e32"/>
+<g font-family="Arial, sans-serif" fill="#f3f6fa">
+<g font-weight="bold" font-size="14" letter-spacing="1.4" fill="#bccde0">
+<text x="26" y="34">EXPERT ASSIGNMENTS</text><text x="457" y="34">E10 UPDATES</text><text x="638" y="34">GPU TOTAL</text><text x="784" y="34">HLFR ADDS</text></g>
+<path d="M26 140H930 M423 56V226 M601 56V226 M748 56V226" stroke="#32445b"/>
+<g fill="#ffb787"><rect x="112" y="67" width="228" height="23" rx="4"/><rect x="112" y="162" width="180" height="23" rx="4"/></g>
+<g fill="#5fdacd"><rect x="112" y="99" width="36" height="23" rx="4"/><rect x="112" y="194" width="36" height="23" rx="4"/></g>
+<path d="M232 55V131 M232 150V226" stroke="white" stroke-width="2" stroke-dasharray="4 4"/>
+<g font-size="17">
+<text x="26" y="100">GPU 0</text><text x="26" y="195">GPU 1</text>
+<text x="349" y="85">190</text><text x="158" y="117">30</text><text x="302" y="180">150</text><text x="158" y="212">30</text></g>
+<g font-size="22" text-anchor="middle">
+<text x="510" y="101">−η, +η</text><text x="510" y="196">−η, +η</text>
+<text x="675" y="101" fill="#ffb787">220</text><text x="675" y="196" fill="#5fdacd">180</text>
+<text x="842" y="101" fill="#ffb787">−ρ to both</text><text x="842" y="196" fill="#5fdacd">+ρ to both</text></g>
+<g text-anchor="middle" font-size="15" fill="#bccde0">
+<text x="232" y="249">Target per expert = 100</text><text x="510" y="249">Same signs</text><text x="675" y="249">Target = 200</text><text x="842" y="249">Opposite shifts</text></g></g></svg>
