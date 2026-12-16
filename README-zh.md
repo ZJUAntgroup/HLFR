@@ -16,7 +16,24 @@
 
 HLFR 先按 GPU 汇总专家计数，再给同一张卡上的专家增加相同的偏置修正。这样可以降低过载卡的选择分数，同时保持卡内专家之间的分数差。
 
-## 快速开始
+## 使用 Megatron-LM 训练
+
+[原生 Megatron 接入](integrations/megatron/README.md) 使用 NVIDIA 的 `pretrain_gpt.py`。
+每个训练步结束时复用原有的全局专家计数归约。E10 与 HLFR 共享原生 Top-K 路由流程，只有设备更新率不同。
+
+在已安装 Megatron 训练依赖的双卡环境中，运行以下命令。
+
+```bash
+git clone https://github.com/ZJUAntgroup/HLFR.git
+cd HLFR
+bash integrations/megatron/setup.sh
+bash integrations/megatron/train.sh e10 smoke
+bash integrations/megatron/train.sh hlfr smoke
+```
+
+另提供[双进程 CPU 验证及 16 卡 Qwen 风格训练脚本](integrations/megatron/README.md)，使用本地分词器和自备数据集。
+
+## CPU 快速开始
 
 需要 Python 3.10+ 和 PyTorch 2.1+。两个示例都可以在 CPU 上执行，无需下载数据集。
 
@@ -55,4 +72,4 @@ bias.add_(bias_delta(counts, ep_size=2))
 在另一组 12,000 步实验中，增大专家更新率的方案虽然 GPU 峰值更高，训练却更快。
 [查看逐项结果和比较条件](results/README.md)。
 
-本仓库提供独立的 PyTorch 参考实现和汇总数据。示例用于验证算法行为，集群性能复现还需要相应的分布式训练框架、硬件和语料。
+本仓库提供 Megatron 原生接入、独立的 PyTorch 参考实现和汇总数据。示例用于验证算法行为，集群性能复现还需要相应的分布式训练框架、硬件和语料。

@@ -23,7 +23,25 @@ the same pair of updates to each GPU. But GPU 0 receives 40 more assignments tha
 HLFR adds a shared correction to every expert on the same device. It preserves the
 score differences between neighbors while letting tokens move across devices.
 
-## Quick start
+## Train with Megatron-LM
+
+The [native Megatron integration](integrations/megatron/README.md) runs NVIDIA's
+`pretrain_gpt.py` and reuses the global expert count reduction. Both policies share
+the same Top-K routing path. Only the device update rate changes.
+
+On a host with two GPUs and Megatron training dependencies installed:
+
+```bash
+git clone https://github.com/ZJUAntgroup/HLFR.git
+cd HLFR
+bash integrations/megatron/setup.sh
+bash integrations/megatron/train.sh e10 smoke
+bash integrations/megatron/train.sh hlfr smoke
+```
+
+For the 16-GPU Qwen-style recipe and two-rank CPU check, see the [training guide](integrations/megatron/README.md).
+
+## Quick start on CPU
 
 With Python 3.10+ and PyTorch 2.1+ you can run both examples on a CPU.
 
@@ -65,7 +83,7 @@ Across nine Qwen-style layouts and two seeds on Hopper, early steps were
 In separate 12,000-step comparisons, a larger expert-only update trained faster
 despite higher GPU peaks. [See the measurements and limitations](results/README.md).
 
-This repository provides a standalone PyTorch reference and aggregate measurements.
+The release includes native Megatron changes, a standalone PyTorch reference and aggregate measurements.
 The examples illustrate the algorithm. Reproducing cluster timing requires a distributed trainer,
 matching hardware and training data.
 

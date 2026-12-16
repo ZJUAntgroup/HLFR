@@ -1,0 +1,67 @@
+diff --git a/megatron/core/distributed/finalize_model_grads.py b/megatron/core/distributed/finalize_model_grads.py
+index 55663ac..028572c 100644
+--- a/megatron/core/distributed/finalize_model_grads.py
++++ b/megatron/core/distributed/finalize_model_grads.py
+@@ -305,2 +305,13 @@ def _update_router_expert_bias(model: List[torch.nn.Module], config: Transformer
+
++    # HLFR: native get_updated_expert_bias already reduced these counts in place.
++    # The last axis is ordered by EP rank, with equal local expert counts.
++    rho = config.moe_router_gpu_bias_update_rate
++    if rho and config.expert_model_parallel_size > 1:
++        ep = config.expert_model_parallel_size
++        loads = stacked_tokens_per_expert.float().unflatten(-1, (ep, -1)).sum(-1)
++        relative = loads / loads.mean(dim=-1, keepdim=True).clamp_min(1.0)
++        shift = ((1.0 - relative) / 0.10).clamp(-1.0, 1.0)
++        shift = shift - shift.mean(dim=-1, keepdim=True)
++        stacked_updated_expert_bias.unflatten(-1, (ep, -1)).add_(shift.unsqueeze(-1), alpha=rho)
++
+     for expert_bias, updated_expert_bias in zip(expert_bias_list, stacked_updated_expert_bias):
+diff --git a/megatron/core/transformer/moe/shared_experts.py b/megatron/core/transformer/moe/shared_experts.py
+index 93e6ad0..c276347 100644
+--- a/megatron/core/transformer/moe/shared_experts.py
++++ b/megatron/core/transformer/moe/shared_experts.py
+@@ -53,3 +53,3 @@ class SharedExpertMLP(MLP):
+
+-        self.use_shared_expert_gate = gate
++        self.use_shared_expert_gate = gate or config.moe_shared_expert_gate
+         if self.use_shared_expert_gate:
+diff --git a/megatron/core/transformer/transformer_config.py b/megatron/core/transformer/transformer_config.py
+index 147c5b2..425b86d 100644
+--- a/megatron/core/transformer/transformer_config.py
++++ b/megatron/core/transformer/transformer_config.py
+@@ -2,2 +2,3 @@
+
++import math
+ import warnings
+@@ -523,2 +524,8 @@ class TransformerConfig(ModelParallelConfig):
+
++    moe_router_gpu_bias_update_rate: float = 0.0
++    """HLFR device gain. Zero preserves the native expert-only rule."""
++
++    moe_shared_expert_gate: bool = False
++    """Enable the shared expert sigmoid gate for the Qwen-style recipe."""
++
+     moe_router_force_load_balancing: bool = False
+@@ -1305,2 +1312,11 @@ class TransformerConfig(ModelParallelConfig):
+
++        rho = self.moe_router_gpu_bias_update_rate
++        if not math.isfinite(rho) or rho < 0:
++            raise ValueError("HLFR requires a finite nonnegative GPU bias rate")
++        if rho:
++            if not self.moe_router_enable_expert_bias or self.moe_router_force_load_balancing:
++                raise ValueError("HLFR requires expert bias and learned routing")
++            if not self.num_moe_experts or self.num_moe_experts % self.expert_model_parallel_size:
++                raise ValueError("HLFR requires equal expert counts per EP rank")
++
+         if self.moe_router_enable_expert_bias and self.moe_router_score_function != "sigmoid":
+diff --git a/megatron/training/arguments.py b/megatron/training/arguments.py
+index 57a2d82..e6cb763 100644
+--- a/megatron/training/arguments.py
++++ b/megatron/training/arguments.py
+@@ -3104,2 +3104,6 @@ def _add_moe_args(parser):
+                        help='Scaling factor for routing score in top-k selection, only works when --moe-router-pre-softmax enabled. Defaults to None, which means no scaling.')
++    group.add_argument('--moe-router-gpu-bias-update-rate', type=float, default=0.0,
++                       help='HLFR device correction per global step (0 disables it).')
++    group.add_argument('--moe-shared-expert-gate', action='store_true',
++                       help='Enable the sigmoid gate on the shared expert.')
+     group.add_argument('--moe-router-enable-expert-bias', action='store_true',

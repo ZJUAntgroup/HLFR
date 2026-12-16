@@ -2,6 +2,8 @@
 
 [Home](../README.md) · [Reference implementation](../hlfr/routing.py) · [Training example](../examples/train.py)
 
+For NVIDIA Megatron-LM, use the [native integration](../integrations/megatron/README.md) instead of adding a second bias update.
+
 ## One state vector per layer
 
 Store the **effective** bias as an FP32 buffer initialized to zero. It has one element per
