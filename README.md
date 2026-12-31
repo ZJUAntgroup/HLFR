@@ -16,11 +16,11 @@ Balance work across GPUs using the expert counts Megatron-LM already collects.
 
 [Overview](#intro) · [Quick Start](#start) · [Architecture](#design) · [Megatron-LM](#training) · [Benchmarks](#measurements) · [Validation](#checks)
 
-<a href="docs/assets/feedback.svg">
-  <img src="docs/assets/feedback.svg" width="100%" alt="Identical expert updates on GPUs with 220 and 180 assignments. HLFR adds opposite device corrections.">
+<a href="docs/assets/routing.png">
+  <img src="docs/assets/routing.png" width="100%" alt="Identical expert updates on GPUs with 220 and 180 assignments. HLFR adds opposite device corrections.">
 </a>
 
-<sub>Target load · 100 assignments per expert · 200 per GPU · E10 denotes ALF-LB with an expert update rate of 0.001.</sub>
+<sub>Figure 3 · Starting from the same counts, HLFR moves the second Top-2 assignment from GPU A to GPU B.</sub>
 
 </div>
 
@@ -28,9 +28,9 @@ Balance work across GPUs using the expert counts Megatron-LM already collects.
 
 ## Overview
 
-**Which GPU should take the next token?** Both GPUs have one busy expert and one quiet expert. Auxiliary-loss-free load balancing (ALF-LB) lowers the first expert’s bias and raises the second’s on both GPUs. Those signs alone cannot tell the router that GPU 0 is 10% over target while GPU 1 is 10% under.
+**Which GPU should take the next token?** Both GPUs have one busy expert and one quiet expert. Auxiliary-loss-free load balancing (ALF-LB) lowers the first expert’s bias and raises the second’s on both GPUs. Those signs alone cannot tell the router that GPU A is 10% over target while GPU B is 10% under.
 
-HLFR sums the counts on each GPU before computing a shared correction. In this example, the correction favors GPU 1. Because every expert on a GPU receives the same shift, the device term preserves their relative ranking.
+HLFR sums the counts on each GPU before computing a shared correction. In this example, the correction favors GPU B. Because every expert on a GPU receives the same shift, the device term preserves their relative ranking.
 
 | Feature | What changes in training |
 |---|---|
@@ -57,17 +57,16 @@ In [compare.py](examples/compare.py), both routers see identical logits. At **st
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    C["Reduced expert counts · 190, 30, 150, 30"] --> E["Expert signs · − + − +"]
-    C --> G["GPU totals · 220, 180"]
-    G --> Q["Clip, center and expand per expert · − − + +"]
-    E --> B["Add both increments to the stored bias"]
-    Q --> B
-    B --> T["Next step · Top-K selection"]
-```
+A microbatch delayed on one GPU can leave the next pipeline stage idle. The two schedules below hold total work per stage fixed. In the lower schedule, stage P3 waits for the fourth microbatch from P2.
 
-Run the example from the figure with the [PyTorch reference](hlfr/routing.py). Each row of counts covers one completed step for one layer.
+<p align="center">
+  <a href="docs/assets/pipeline.png"><img src="docs/assets/pipeline.png" width="86%" alt="Figure 1 · A 1.5-unit dependency bubble extends the simulated step from 14 to 15.5 time units."></a>
+  <br><sub>Figure 1 · A 1.5-unit dependency bubble extends the simulated step from 14 to 15.5 time units.</sub>
+</p>
+
+### From counts to a bias update
+
+Reproduce the two-GPU example in Figure 3 with the [PyTorch reference](hlfr/routing.py). Each row of counts covers one completed step for one layer.
 
 ```python
 import torch
@@ -108,6 +107,15 @@ bash integrations/megatron/train.sh hlfr smoke
 
 On the 96-expert model, HLFR reduced mean step time by **1.64%** over steps 14–6,704. Over steps 14–1,500, it closed **46.4%** of the measured gap to forced equal expert routing.
 
+<p align="center">
+  <a href="docs/assets/training.png"><img src="docs/assets/training.png" width="100%" alt="Figure 4 · Mean step time in 250-step bins and training loss averaged over the preceding 50 steps."></a>
+  <br><sub>Figure 4 · Mean step time in 250-step bins and training loss averaged over the preceding 50 steps.</sub>
+</p>
+
+E20 doubles the expert update rate. Dual adds local expert feedback each microbatch. Both runs include extra microbatch instrumentation.
+
+### Zero-shot accuracy
+
 | Model | ALF-LB accuracy | HLFR accuracy | Difference |
 |---|---:|---:|---:|
 | 64 experts | 33.52% | **34.29%** | +0.77 pp |
@@ -117,6 +125,15 @@ On the 96-expert model, HLFR reduced mean step time by **1.64%** over steps 14�
 Accuracy is the mean across six zero-shot tasks with length-normalized scoring. The CPU demo and smoke jobs check behavior. The timing results come from separate distributed runs.
 
 [Measurement protocol](results/README.md) · [18 paired layout comparisons](results/layouts.csv)
+
+### Inside a training step
+
+<p align="center">
+  <a href="docs/assets/timeline.png"><img src="docs/assets/timeline.png" width="100%" alt="Figure 6 · End of step 11 on four pipeline stages and mean time saved across 16 ranks over steps 10–12."></a>
+  <br><sub>Figure 6 · End of step 11 on four pipeline stages and mean time saved across 16 ranks over steps 10–12.</sub>
+</p>
+
+Communication kernels account for about **92 ms** of the **115.2 ms** saved per rank-step in this trace. Point-to-point timings include time spent waiting for peers.
 
 <a id="checks"></a>
 

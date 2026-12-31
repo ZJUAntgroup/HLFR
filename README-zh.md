@@ -16,11 +16,11 @@
 
 [概览](#intro) · [快速开始](#start) · [实现原理](#design) · [分布式训练](#training) · [实验结果](#measurements) · [验证与排错](#checks)
 
-<a href="docs/assets/feedback.svg">
-  <img src="docs/assets/feedback.svg" width="100%" alt="两张卡分别收到 220 和 180 次分派。专家更新相同，HLFR 的整卡修正方向相反。">
+<a href="docs/assets/routing.png">
+  <img src="docs/assets/routing.png" width="100%" alt="两张卡分别收到 220 和 180 次分派。专家更新相同，HLFR 的整卡修正方向相反。">
 </a>
 
-<sub>目标负载为每个专家 100 次分派，每张卡 200 次。图中的 E10 指专家更新率为 0.001 的 ALF-LB。</sub>
+<sub>论文图 3 · 从同一组计数出发，HLFR 将第二个入选专家从 GPU A 上的 e₁ 换成了 GPU B 上的 e₂。</sub>
 
 </div>
 
@@ -28,9 +28,9 @@
 
 ## 概览
 
-**下一个词元更适合交给哪张卡？** 两张卡上都各有一个繁忙专家和一个空闲专家。无辅助损失负载均衡（ALF-LB）对两张卡做出相同的调整，降低第一个专家的偏置，抬高第二个专家的偏置。仅凭这两个方向，路由器无法判断 GPU 0 超出目标 10%，而 GPU 1 低于目标 10%。
+**下一个词元更适合交给哪张卡？** 两张卡上都各有一个繁忙专家和一个空闲专家。无辅助损失负载均衡（ALF-LB）对两张卡做出相同的调整，降低第一个专家的偏置，抬高第二个专家的偏置。仅凭这两个方向，路由器无法判断 GPU A 超出目标 10%，而 GPU B 低于目标 10%。
 
-HLFR 先按卡汇总计数，再计算同卡专家共享的修正量。图中的修正使词元更容易流向 GPU 1。由于同卡专家的分数平移相同幅度，设备项保留了它们之间的相对排序。
+HLFR 先按卡汇总计数，再计算同卡专家共享的修正量。图中的修正使词元更容易流向 GPU B。由于同卡专家的分数平移相同幅度，设备项保留了它们之间的相对排序。
 
 | 特性 | 训练时的行为 |
 |---|---|
@@ -57,17 +57,16 @@ python examples/train.py
 
 ## 实现原理
 
-```mermaid
-flowchart TD
-    C["Reduced expert counts · 190, 30, 150, 30"] --> E["Expert signs · − + − +"]
-    C --> G["GPU totals · 220, 180"]
-    G --> Q["Clip, center and expand per expert · − − + +"]
-    E --> B["Add both increments to the stored bias"]
-    Q --> B
-    B --> T["Next step · Top-K selection"]
-```
+单张卡上的微批延迟可能让下游流水线阶段空等。下图两种调度中，各阶段的总工作量相同。下方的 P3 需要等待 P2 交付第四个微批。
 
-用 [PyTorch 参考实现](hlfr/routing.py) 验证首页示例。每行计数对应一层在一个完整训练步内的分派总量。
+<p align="center">
+  <a href="docs/assets/pipeline.png"><img src="docs/assets/pipeline.png" width="86%" alt="论文图 1 · 1.5 个时间单位的流水线气泡使模拟步时从 14 延长至 15.5。"></a>
+  <br><sub>论文图 1 · 1.5 个时间单位的流水线气泡使模拟步时从 14 延长至 15.5。</sub>
+</p>
+
+### 从专家计数到偏置更新
+
+用 [PyTorch 参考实现](hlfr/routing.py) 验证图 3 的两卡示例。每行计数对应一层在一个完整训练步内的分派总量。
 
 ```python
 import torch
@@ -108,6 +107,15 @@ bash integrations/megatron/train.sh hlfr smoke
 
 在 96 专家模型上，HLFR 将第 14–6,704 步的平均步时缩短了 **1.64%**。在第 14–1,500 步，HLFR 弥合了 ALF-LB 与强制专家均衡路由之间实测步时差距的 **46.4%**。
 
+<p align="center">
+  <a href="docs/assets/training.png"><img src="docs/assets/training.png" width="100%" alt="论文图 4 · 左图每 250 步统计平均步时，右图展示训练损失的 50 步移动平均。"></a>
+  <br><sub>论文图 4 · 左图每 250 步统计平均步时，右图展示训练损失的 50 步移动平均。</sub>
+</p>
+
+E20 将专家更新率翻倍，Dual 在每个微批加入本地专家反馈。这两组计时包含额外的微批测量开销。
+
+### 零样本准确率
+
 | 模型 | ALF-LB 准确率 | HLFR 准确率 | 差值 |
 |---|---:|---:|---:|
 | 64 experts | 33.52% | **34.29%** | +0.77 pp |
@@ -117,6 +125,15 @@ bash integrations/megatron/train.sh hlfr smoke
 准确率为六项零样本任务按候选答案长度归一化后的平均值。CPU 示例和双卡短跑用于验证实现，表中数据与步时来自独立的分布式实验。
 
 [评测方法](results/README.md) · [18 组配对实验数据](results/layouts.csv)
+
+### 训练步内的时间分布
+
+<p align="center">
+  <a href="docs/assets/timeline.png"><img src="docs/assets/timeline.png" width="100%" alt="论文图 6 · 左图为四个流水线阶段在第 11 步末尾的活动，右图为第 10–12 步在 16 个进程上的平均节时。"></a>
+  <br><sub>论文图 6 · 左图为四个流水线阶段在第 11 步末尾的活动，右图为第 10–12 步在 16 个进程上的平均节时。</sub>
+</p>
+
+在这段轨迹中，每个进程平均每步节省 **115.2 毫秒**，其中约 **92 毫秒** 来自通信内核。点对点通信耗时包含等待对端的时间。
 
 <a id="checks"></a>
 
