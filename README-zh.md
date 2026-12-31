@@ -2,83 +2,134 @@
 
 # HLFR
 
-### 面向混合专家模型训练的分层负载反馈路由
+### 面向 MoE 预训练的分层负载反馈路由
 
-[English](README.md) · **简体中文** · [训练接入](docs/integration.md) · [实验结果](results/README.md) · [Apache 2.0](LICENSE)
+复用 Megatron-LM 已有的专家计数，调节 GPU 之间的负载。
+
+[![License](https://img.shields.io/badge/License-Apache_2.0-365486?style=flat-square)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.1%2B-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](hlfr/routing.py)
+[![Megatron Core](https://img.shields.io/badge/Megatron_Core-0.15.3-548000?style=flat-square)](integrations/megatron/README.md)
+
+[![English](https://img.shields.io/badge/English-18283d?style=for-the-badge)](README.md)
+[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-18283d?style=for-the-badge)](README-zh.md)
+
+[概览](#intro) · [快速开始](#start) · [实现原理](#design) · [分布式训练](#training) · [实验结果](#measurements) · [验证与排错](#checks)
+
+<a href="docs/assets/feedback.svg">
+  <img src="docs/assets/feedback.svg" width="100%" alt="两张卡分别收到 220 和 180 次分派。专家更新相同，HLFR 的整卡修正方向相反。">
+</a>
+
+<sub>目标负载为每个专家 100 次分派，每张卡 200 次。图中的 E10 指专家更新率为 0.001 的 ALF-LB。</sub>
 
 </div>
 
-**当一张 GPU 上同时有热门专家和冷门专家时，应该把更多 token 分给哪张卡？**
+<a id="intro"></a>
 
-![专家反馈方向相同，两张 GPU 的总负载却不同](docs/assets/feedback.svg)
+## 概览
 
-图中每个专家平均处理 100 次分配。两张卡上各有一个专家超载、一个专家空闲，专家级基线 ALF-LB（启动参数为 `e10`） 给出的更新方向完全相同。但两张卡的总负载分别是 220 和 180。
+**下一个词元更适合交给哪张卡？** 两张卡上都各有一个繁忙专家和一个空闲专家。无辅助损失负载均衡（ALF-LB）对两张卡做出相同的调整，降低第一个专家的偏置，抬高第二个专家的偏置。仅凭这两个方向，路由器无法判断 GPU 0 超出目标 10%，而 GPU 1 低于目标 10%。
 
-HLFR 先按 GPU 汇总专家计数，再给同一张卡上的专家增加相同的偏置修正。这样可以降低过载卡的选择分数，同时保持卡内专家之间的分数差。
+HLFR 先按卡汇总计数，再计算同卡专家共享的修正量。图中的修正使词元更容易流向 GPU 1。由于同卡专家的分数平移相同幅度，设备项保留了它们之间的相对排序。
 
-## 开始使用
+| 特性 | 训练时的行为 |
+|---|---|
+| 两级反馈 | 保留专家偏置更新，用整卡修正调节卡间负载。 |
+| 每个优化器步更新一次 | 复用已归约的专家计数，无需额外集合通信。 |
+| 固定专家位置 | 通过路由改变词元流向，无需迁移专家。 |
+| Megatron-LM 原生接入 | 保留 Top-K 算子、输出加权、词元分发和检查点格式。 |
 
-解压源码或打开本地仓库，在包含 `pyproject.toml` 的根目录执行以下命令。
+<a id="start"></a>
 
-| 目的 | 入口 | 运行条件 |
-|---|---|---|
-| 理解算法 | [手算示例](docs/method.md) | 无需安装 |
-| 验证实现 | [CPU 示例](examples/compare.py)与[单元测试](tests/) | Python 和 PyTorch |
-| 训练模型 | [Megatron-LM 指南](integrations/megatron/README.md) | 双卡检查或 16 卡训练 |
-| 核对数据 | [实验结果](results/README.md) | 附汇总 CSV |
+## 快速开始
 
-## CPU 快速开始
-
-需要 Python 3.10+ 和 PyTorch 2.1+。两个示例都可以在 CPU 上执行，无需下载数据集。
+在包含 `pyproject.toml` 的源码根目录运行。请预先安装 Python 3.10+ 和 PyTorch 2.1+。CPU 示例使用合成数据。
 
 ```bash
 python -m pip install -e .
 python examples/compare.py
 python examples/train.py
-python -m unittest discover -s tests -v
 ```
 
-- [路由对比](examples/compare.py) 让 E10 和 HLFR 使用相同的合成分数。第 51 步切换热点，观察两种策略的 GPU 峰均比如何变化。越接近 1，分配越均匀。
-- [小型 MoE 训练](examples/train.py) 演示如何累计四个微批的分配次数，在一次参数更新后修正路由偏置。
+[compare.py](examples/compare.py) 为两种路由提供相同的输入分数。**第 51 步**，热点切换到另一张卡，可对照两条峰均比曲线回落到 1 附近的速度。[train.py](examples/train.py) 演示如何在训练中累积四个微批的计数。
 
+<a id="design"></a>
 
-## 使用 Megatron-LM 训练
+## 实现原理
 
-[原生 Megatron 接入](integrations/megatron/README.md) 使用 NVIDIA 的 `pretrain_gpt.py`。
-每个训练步结束时复用原有的全局专家计数归约。E10 与 HLFR 共享原生 Top-K 路由流程，只有设备更新率不同。
-
-在已安装 Megatron 训练依赖的双卡环境中，运行以下命令。
-
-```bash
-bash integrations/megatron/setup.sh
-bash integrations/megatron/train.sh e10 smoke
-bash integrations/megatron/train.sh hlfr smoke
+```mermaid
+flowchart TD
+    C["Reduced expert counts · 190, 30, 150, 30"] --> E["Expert signs · − + − +"]
+    C --> G["GPU totals · 220, 180"]
+    G --> Q["Clip, center and expand per expert · − − + +"]
+    E --> B["Add both increments to the stored bias"]
+    Q --> B
+    B --> T["Next step · Top-K selection"]
 ```
 
-另提供[双进程 CPU 验证及 16 卡 Qwen 风格训练脚本](integrations/megatron/README.md)，使用本地分词器和自备数据集。
-
-
-## 接入训练
-
-已有全局专家计数时，用下面的更新替换原有专家偏置更新。函数已包含专家项，重复调用原更新会让专家项生效两次。
+用 [PyTorch 参考实现](hlfr/routing.py) 验证首页示例。每行计数对应一层在一个完整训练步内的分派总量。
 
 ```python
 import torch
 from hlfr import bias_delta
 
 counts = torch.tensor([190, 30, 150, 30])
-bias = torch.zeros(4, dtype=torch.float32)
-bias.add_(bias_delta(counts, ep_size=2))
+delta = bias_delta(counts, ep_size=2)
+torch.testing.assert_close(delta, torch.tensor([-0.002, 0., 0., 0.002]))
 ```
 
-默认专家和 GPU 更新率均为 0.001。设置 `rho=0` 即可运行 E10。
-每个训练步结束后更新一次，下一步选择专家时使用。混合权重仍由选中专家的原始亲和分数计算。
-默认专家按 GPU 连续排列，每张卡的专家数相同。详见[训练接入说明](docs/integration.md)。
+选择专家时加上累计偏置，混合输出时使用选中专家的原始亲和分数。参考实现要求各 EP rank 上的专家数量相等，且专家编号按 rank 连续排列。
 
-## 实验结论
+[公式与手算示例](docs/method.md) · [计数归约和检查点](docs/integration.md) · [Megatron 补丁](integrations/megatron/hlfr.patch)
 
-在 Hopper 上的 9 种配置、两个随机种子中，HLFR 相对 E10 的早期步时缩短了 **0.16%–1.46%**。
-在另一组 12,000 步实验中，增大专家更新率的方案虽然 GPU 峰值更高，训练却更快。
-[查看逐项结果和比较条件](results/README.md)。
+<a id="training"></a>
 
-本仓库提供 Megatron 原生接入、独立的 PyTorch 参考实现和汇总数据。示例用于验证算法行为，集群性能复现还需要相应的分布式训练框架、硬件和语料。
+## 分布式训练
+
+先安装 [Megatron 训练依赖](integrations/megatron/README.md)。准备脚本会下载 NVIDIA Megatron Core 0.15.3 并核对提交版本。以下两条训练命令各自在两张支持 BF16 的 GPU 上运行 10 步。
+
+```bash
+bash integrations/megatron/setup.sh
+python3 integrations/megatron/test_launch.py
+bash integrations/megatron/train.sh e10 smoke
+bash integrations/megatron/train.sh hlfr smoke
+```
+
+| Megatron-LM | ALF-LB (`e10`) | HLFR (`hlfr`) |
+|---|---:|---:|
+| `--moe-router-bias-update-rate` | 0.001 | 0.001 |
+| `--moe-router-gpu-bias-update-rate` | 0 | 0.001 |
+
+**双机 16 卡。** [Qwen 风格训练示例](integrations/megatron/README.md#4-train-the-qwen-style-text-model) 使用 64 专家、Top-8、PP4/VPP2/EP4 和 8,192 词元序列。两台机器需能读取同一份分词器和索引数据集。配对实验请保持机器、数据顺序和随机种子一致。
+
+<a id="measurements"></a>
+
+## 实验结果
+
+在 96 专家模型上，HLFR 将第 14–6,704 步的平均步时缩短了 **1.64%**。在第 14–1,500 步，HLFR 弥合了 ALF-LB 与强制专家均衡路由之间实测步时差距的 **46.4%**。
+
+| 模型 | ALF-LB 准确率 | HLFR 准确率 | 差值 |
+|---|---:|---:|---:|
+| 64 experts | 33.52% | **34.29%** | +0.77 pp |
+| 96 experts | 42.49% | **43.34%** | +0.85 pp |
+| 256 experts | 41.14% | **42.12%** | +0.98 pp |
+
+准确率为六项零样本任务按候选答案长度归一化后的平均值。CPU 示例和双卡短跑用于验证实现，表中数据与步时来自独立的分布式实验。
+
+[评测方法](results/README.md) · [18 组配对实验数据](results/layouts.csv)
+
+<a id="checks"></a>
+
+## 验证与排错
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+- **分布式验证**可运行[双进程 CPU 测试](integrations/megatron/README.md#2-check-the-update-on-cpu)，用 Gloo 检查原生偏置更新和归约次数。
+- **负载异常**时，检查专家排列和归约范围。跨副本合并相同 EP rank 的计数可能掩盖局部热点。
+- **版本不匹配**时，将 `MEGATRON_DIR` 指向指定版本的干净仓库，再运行准备脚本。
+
+## 许可证
+
+[Apache License 2.0](LICENSE) · [NVIDIA Megatron-LM license](integrations/megatron/NVIDIA-LICENSE)
