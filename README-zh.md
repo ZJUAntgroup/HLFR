@@ -12,9 +12,35 @@
 
 ![专家反馈方向相同，两张 GPU 的总负载却不同](docs/assets/feedback.svg)
 
-图中每个专家平均处理 100 次分配。两张卡上各有一个专家超载、一个专家空闲，专家偏置 E10 给出的更新方向完全相同。但两张卡的总负载分别是 220 和 180。
+图中每个专家平均处理 100 次分配。两张卡上各有一个专家超载、一个专家空闲，专家级基线 ALF-LB（启动参数为 `e10`） 给出的更新方向完全相同。但两张卡的总负载分别是 220 和 180。
 
 HLFR 先按 GPU 汇总专家计数，再给同一张卡上的专家增加相同的偏置修正。这样可以降低过载卡的选择分数，同时保持卡内专家之间的分数差。
+
+## 开始使用
+
+解压源码或打开本地仓库，在包含 `pyproject.toml` 的根目录执行以下命令。
+
+| 目的 | 入口 | 运行条件 |
+|---|---|---|
+| 理解算法 | [手算示例](docs/method.md) | 无需安装 |
+| 验证实现 | [CPU 示例](examples/compare.py)与[单元测试](tests/) | Python 和 PyTorch |
+| 训练模型 | [Megatron-LM 指南](integrations/megatron/README.md) | 双卡检查或 16 卡训练 |
+| 核对数据 | [实验结果](results/README.md) | 附汇总 CSV |
+
+## CPU 快速开始
+
+需要 Python 3.10+ 和 PyTorch 2.1+。两个示例都可以在 CPU 上执行，无需下载数据集。
+
+```bash
+python -m pip install -e .
+python examples/compare.py
+python examples/train.py
+python -m unittest discover -s tests -v
+```
+
+- [路由对比](examples/compare.py) 让 E10 和 HLFR 使用相同的合成分数。第 51 步切换热点，观察两种策略的 GPU 峰均比如何变化。越接近 1，分配越均匀。
+- [小型 MoE 训练](examples/train.py) 演示如何累计四个微批的分配次数，在一次参数更新后修正路由偏置。
+
 
 ## 使用 Megatron-LM 训练
 
@@ -24,8 +50,6 @@ HLFR 先按 GPU 汇总专家计数，再给同一张卡上的专家增加相同�
 在已安装 Megatron 训练依赖的双卡环境中，运行以下命令。
 
 ```bash
-git clone https://github.com/ZJUAntgroup/HLFR.git
-cd HLFR
 bash integrations/megatron/setup.sh
 bash integrations/megatron/train.sh e10 smoke
 bash integrations/megatron/train.sh hlfr smoke
@@ -33,21 +57,6 @@ bash integrations/megatron/train.sh hlfr smoke
 
 另提供[双进程 CPU 验证及 16 卡 Qwen 风格训练脚本](integrations/megatron/README.md)，使用本地分词器和自备数据集。
 
-## CPU 快速开始
-
-需要 Python 3.10+ 和 PyTorch 2.1+。两个示例都可以在 CPU 上执行，无需下载数据集。
-
-```bash
-git clone https://github.com/ZJUAntgroup/HLFR.git
-cd HLFR
-python -m pip install -e .
-python examples/compare.py
-python examples/train.py
-python -m unittest discover -s tests -v
-```
-
-- [路由对比](examples/compare.py) 让 E10 和 HLFR 使用相同的合成分数。第 51 步切换热点，观察两种策略的 GPU 峰均比如何变化。越接近 1，分配越均匀。
-- [小型 MoE 训练](examples/train.py) 演示如何累计四个微批的分配次数，在一次参数更新后修正路由偏置。
 
 ## 接入训练
 

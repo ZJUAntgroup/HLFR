@@ -2,6 +2,24 @@
 
 [Home](../README.md) · [All 18 matched comparisons (CSV)](layouts.csv)
 
+## Pretraining and evaluation
+
+The 96-expert model took **1.64% less time per step** with HLFR over steps 14–6,704.
+The equal-assignment comparison covers steps 14–1,500. In that window the mean times were
+6,025.83 ms for ALF-LB, 5,937.97 ms for HLFR and 5,836.41 ms for forced equal routing.
+HLFR closed (6025.83 − 5937.97) / (6025.83 − 5836.41) = **46.4%** of this measured gap.
+
+| Model | ALF-LB | HLFR | Difference (pp) |
+|---|---:|---:|---:|
+| 64 experts | 33.52 | 34.29 | +0.77 |
+| 96 experts | 42.49 | 43.34 | +0.85 |
+| 256 experts | 41.14 | 42.12 | +0.98 |
+
+Each value is mean zero-shot accuracy (%) across ARC-Easy, ARC-Challenge, HellaSwag,
+PIQA, OpenBookQA and BoolQ with length-normalized answer scores. The first row averages
+two runs. The others use one run per method. BoolQ accounts for most of the difference.
+The 16-GPU example below uses a separate training configuration.
+
 ## Early training on 16 Hopper GPUs
 
 The reference is a Qwen-style text decoder with 64 routed experts, grouped Top-8,
@@ -24,6 +42,7 @@ after each such sample. Values are rounded to two decimal places.
 | EP2 | 0.48 | 0.29 | 0.25 | 0.10 |
 | Microbatch 2 | 0.46 | 0.65 | 0.15 | 0.34 |
 | VPP1 | 0.55 | 0.36 | 0.21 | 0.18 |
+| PP2 | 0.52 | 0.78 | 0.33 | 0.21 |
 | PP2/EP8 | 1.46 | 1.05 | 0.96 | 0.59 |
 
 ## Limits of the comparison
