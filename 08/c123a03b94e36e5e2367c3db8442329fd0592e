@@ -1,0 +1,21 @@
+README-zh.md
+  s_4bfe76c3afd61a::t_c5d5085ae20789 19-20,23,31,33,60-67,69,110-118,129-137
+README.md
+  s_4bfe76c3afd61a::t_75ffc53ed77b32 19-20,23,31,33,60-67,69,110-118,129-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "08c123a03b94e36e5e2367c3db8442329fd0592e",
+  "prompts": {},
+  "sessions": {
+    "s_4bfe76c3afd61a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278dc-747c-7a12-8e08-4fb140f5e10e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "颂冬 <zhongdongsong.zds@antgroup.com>"
+    }
+  }
+}
